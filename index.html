@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Test okładek</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c0b12);--ink:light-dark(#2a0f19,#fbeaf0);--soft:light-dark(#6f4c59,#cfaab8);--line:light-dark(#e6d5db,#47252f);--act:light-dark(#66173a,#ffd84a);--on:light-dark(#fff,#2a0f19)}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{background:#66173a;color:#fff;padding:24px max(4vw,16px)}h1{margin:0 0 6px;font-size:32px;line-height:1.1}header p{margin:0;max-width:60ch}
+main{padding:20px max(4vw,16px) 60px;max-width:900px;margin:auto;display:grid;gap:16px}h2{font-size:18px;margin:0}p{margin:0}
+label{font-weight:600;display:grid;gap:6px}textarea,input{width:100%;font:inherit;font-weight:400;color:inherit;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px}
+button{font:inherit;font-weight:600;color:inherit;min-height:44px;padding:9px 16px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);cursor:pointer}button.main{background:var(--act);color:var(--on);border-color:var(--act)}button:disabled{opacity:.5}
+:focus-visible{outline:3px solid #ffd84a;outline-offset:2px}.row{display:flex;gap:10px;flex-wrap:wrap}.soft{color:var(--soft);font-size:14px}summary{cursor:pointer;padding:8px 0;font-weight:600}
+#sum{border:1.5px solid var(--line);border-radius:12px;padding:14px;white-space:pre-line}.b{border-top:1px solid var(--line);padding-top:14px;display:grid;gap:8px}
+.c{display:flex;gap:10px;overflow-x:auto;padding:4px}.c button{flex:none;width:118px;padding:6px;text-align:start;font-weight:400;font-size:13px;line-height:1.3}.c img{width:100%;height:150px;object-fit:contain;display:block;margin-bottom:6px}.c button[aria-pressed=true]{border-color:var(--act);outline:2px solid var(--act)}
+</style></head><body>
+<header><h1>Test okładek</h1><p>Sprawdza, dla ilu Twoich książek darmowe bazy mają okładki i czy da się je zapisać w telefonie.</p></header>
+<main>
+<label for="t">Książki, po jednej w wierszu: tytuł | autor<textarea id="t" rows="8" placeholder="Solaris | Stanisław Lem"></textarea></label>
+<div class="row"><button class="main" id="go">Sprawdź okładki</button><button id="stop" hidden>Przerwij</button><button id="file">Wczytaj kopię z aplikacji</button></div><input type="file" id="f" accept=".json,application/json" hidden>
+<p class="soft">Do baz trafiają tylko tytuły, autorzy i numery ISBN. Lista nie zapisuje się na stronie ani na GitHubie.</p>
+<details><summary>Klucz Google Books (opcjonalnie)</summary><label for="k">Klucz API<input id="k" type="password" autocomplete="off"></label><p class="soft">Możesz zostawić puste. Klucz znika po zamknięciu strony. Nie wpisuj go do pliku na GitHubie.</p></details>
+<p id="msg" role="status"></p><section id="sum" hidden></section><button id="copy" hidden>Kopiuj wynik</button><div id="out"></div>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),wait=ms=>new Promise(r=>setTimeout(r,ms)),norm=s=>String(s||'').toLowerCase().replace(/ł/g,'l').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+let on=false,rows=[],err={},ctl;
+const fail=(s,e)=>{(err[s]??={})[e]=(err[s][e]||0)+1};
+async function json(src,url){try{const r=await fetch(url,{signal:AbortSignal.any([ctl.signal,AbortSignal.timeout(20000)])});if(!r.ok){fail(src,'kod '+r.status);return null}return await r.json()}catch(e){if(!ctl.signal.aborted)fail(src,e.name==='TimeoutError'?'brak odpowiedzi':'zablokowane lub brak sieci');return null}}
+/* tytuł musi się zgadzać całymi słowami; autor, jeśli go podano, co najmniej nazwiskiem */
+const fits=(b,t,a)=>{const x=norm(b.t),y=norm(t),n=norm(b.a.split(',')[0]).split(' ').pop();return!!x&&!!y&&(` ${y} `.includes(` ${x} `)||(y.length>3&&` ${x} `.includes(` ${y} `)))&&(!n||` ${norm(a)} `.includes(` ${n} `))};
+const load=u=>new Promise(r=>{const i=new Image;i.referrerPolicy='no-referrer';const z=setTimeout(()=>r(false),15000);i.onload=()=>{clearTimeout(z);r(i.naturalWidth>20)};i.onerror=()=>{clearTimeout(z);r(false)};i.src=u});
+const savable=async u=>{try{const r=await fetch(u,{signal:AbortSignal.timeout(15000),referrerPolicy:'no-referrer'});return r.ok&&(await r.blob()).type.startsWith('image/')}catch{return false}};
+async function add(b,src,u,info){if(b.c.some(x=>x.u===u)||!await load(u))return;b.c.push({src,u,info,save:await savable(u),ok:false});draw()}
+async function one(b,key){
+  const q=o=>new URLSearchParams(o),isbns=new Set;
+  const n=await json('Biblioteka Narodowa','https://data.bn.org.pl/api/institutions/bibs.json?'+q({title:b.t,...(b.a?{author:b.a.split(',')[0]}:{}),limit:10}));
+  for(const r of n?.bibs||[])if(fits(b,r.title,r.author)){b.bn=true;for(const i of String(r.isbnIssn||'').match(/[\dXx-]{10,17}/g)||[]){const c=i.replace(/-/g,'').toUpperCase();if(/^(97[89]\d{10}|\d{9}[\dX])$/.test(c))isbns.add(c)}}
+  b.isbn=[...isbns];
+  const o=await json('Open Library','https://openlibrary.org/search.json?'+q({title:b.t,...(b.a?{author:b.a.split(',')[0]}:{}),fields:'title,author_name,cover_i',limit:5}));
+  for(const d of(o?.docs||[]).filter(d=>d.cover_i&&fits(b,d.title,(d.author_name||[]).join(' '))).slice(0,2))await add(b,'Open Library',`https://covers.openlibrary.org/b/id/${Number(d.cover_i)}-M.jpg`,d.title);
+  for(const i of b.isbn.slice(0,3))await add(b,'Open Library',`https://covers.openlibrary.org/b/isbn/${i}-M.jpg?default=false`,'ISBN '+i);
+  const g=await json('Google Books','https://www.googleapis.com/books/v1/volumes?'+q({q:`intitle:"${b.t}"`+(b.a?` inauthor:"${b.a.split(',')[0]}"`:''),maxResults:5,country:'PL',...(key?{key}:{})}));
+  for(const x of g?.items||[]){const v=x.volumeInfo||{},u=v.imageLinks?.thumbnail;if(u&&fits(b,v.title,(v.authors||[]).join(' ')))await add(b,'Google Books',u.replace(/^http:/,'https:').replace('&edge=curl',''),[v.publisher,v.publishedDate].filter(Boolean).join(', ')||v.title)}
+  b.done=true;
+}
+function draw(){
+  const out=$('out');out.textContent='';
+  rows.forEach(b=>{const d=document.createElement('div');d.className='b';const h=document.createElement('h2');h.textContent=b.t+(b.a?', '+b.a:'');d.append(h);
+    if(b.c.length){const c=document.createElement('div');c.className='c';for(const x of b.c){const k=document.createElement('button');k.setAttribute('aria-pressed',x.ok);const i=new Image;i.referrerPolicy='no-referrer';i.src=x.u;i.alt='Propozycja okładki';const s=document.createElement('span');s.textContent=`${x.src}. ${x.info}. ${x.save?'Da się zapisać':'Tylko podgląd'}`;k.append(i,s);k.onclick=()=>{x.ok=!x.ok;draw();sum()};c.append(k)}d.append(c)}
+    else{const p=document.createElement('p');p.className='soft';p.textContent=b.done?'Nie znaleziono okładki.'+(b.bn?' Biblioteka Narodowa zna tę książkę.':''):'Czeka…';d.append(p)}
+    out.append(d)});
+}
+function sum(){const d=rows.filter(b=>b.done),n=f=>d.filter(f).length,l=[`Sprawdzone książki: ${d.length}`,`Z co najmniej jedną propozycją: ${n(b=>b.c.length)}`,`Z propozycją, którą da się zapisać: ${n(b=>b.c.some(x=>x.save))}`,...['Open Library','Google Books'].map(s=>`${s}: ${n(b=>b.c.some(x=>x.src===s))}`),`Znane Bibliotece Narodowej: ${n(b=>b.bn)}`,`Potwierdzone przez Ciebie: ${n(b=>b.c.some(x=>x.ok))}`];
+  for(const s in err)l.push(`Problem, ${s}: ${Object.entries(err[s]).map(([k,v])=>`${k} (${v}×)`).join(', ')}`);$('sum').hidden=$('copy').hidden=!d.length;$('sum').textContent=l.join('\n')}
+$('go').onclick=async()=>{
+  rows=$('t').value.split('\n').map(x=>x.split('|').map(y=>y.trim())).filter(x=>x[0]).slice(0,40).map(([t,a=''])=>({t,a,c:[],isbn:[]}));if(!rows.length){$('msg').textContent='Wklej co najmniej jeden tytuł.';return}
+  err={};on=true;ctl=new AbortController;$('go').disabled=true;$('stop').hidden=false;draw();const key=$('k').value.trim();
+  for(let i=0;i<rows.length&&on;i++){$('msg').textContent=`Sprawdzam ${i+1} z ${rows.length}…`;const t=Date.now();await one(rows[i],key);if(!on){rows[i].done=false;break}draw();sum();await wait(Math.max(0,1500-(Date.now()-t)))}
+  $('msg').textContent=on?'Gotowe. Dotknij okładek, które naprawdę pasują do Twoich książek, a potem skopiuj wynik.':'Przerwano.';on=false;$('go').disabled=false;$('stop').hidden=true};
+$('stop').onclick=()=>{on=false;ctl.abort()};
+$('file').onclick=()=>$('f').click();
+$('f').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(d.typ!=='domowa-biblioteka')throw 0;const l=d.ksiazki.map(x=>x[1]).filter(b=>b.tytul);$('t').value=l.slice(0,40).map(b=>[b.tytul,b.autor].filter(Boolean).join(' | ')).join('\n');$('msg').textContent=`Wczytano ${Math.min(40,l.length)} z ${l.length} książek.`}catch{$('msg').textContent='To nie jest kopia z Domowej biblioteki.'}e.target.value=''};
+$('copy').onclick=async()=>{const t=$('sum').textContent+'\n\n'+rows.filter(b=>b.done).map(b=>`${b.t}: ${b.c.length?[...new Set(b.c.map(x=>x.src))].join(' + ')+(b.c.some(x=>x.ok)?', potwierdzona':''):'brak'}`).join('\n');try{await navigator.clipboard.writeText(t);$('copy').textContent='Skopiowano'}catch{$('msg').textContent='Nie udało się skopiować. Zrób zrzut ekranu.'}setTimeout(()=>$('copy').textContent='Kopiuj wynik',2500)};
+}
+</script></body></html>
